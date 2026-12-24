@@ -1,0 +1,66 @@
+name: Build Unsigned MoaKey IPA (SideStore / Sideloadly)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-26-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate & Build Unsigned IPA
+        run: |
+          if [ -f "MoaKeyiOS_v10/project.yml" ]; then
+            cd MoaKeyiOS_v10
+          elif [ -f "MoaKeyiOS_v9/project.yml" ]; then
+            cd MoaKeyiOS_v9
+          elif [ -f "MoaKeyiOS_v8/project.yml" ]; then
+            cd MoaKeyiOS_v8
+          elif [ -f "MoaKeyiOS_v7/project.yml" ]; then
+            cd MoaKeyiOS_v7
+          elif [ -f "MoaKeyiOS_v6/project.yml" ]; then
+            cd MoaKeyiOS_v6
+          elif [ -f "MoaKeyiOS_v5/project.yml" ]; then
+            cd MoaKeyiOS_v5
+          elif [ -f "MoaKeyiOS_v4/project.yml" ]; then
+            cd MoaKeyiOS_v4
+          elif [ -f "MoaKeyiOS_v3/project.yml" ]; then
+            cd MoaKeyiOS_v3
+          elif [ -f "MoaKeyiOS_v2/project.yml" ]; then
+            cd MoaKeyiOS_v2
+          elif [ -f "MoaKeyiOS/project.yml" ]; then
+            cd MoaKeyiOS
+          fi
+          xcodegen generate
+          xcodebuild \
+            -project MoaKey.xcodeproj \
+            -scheme MoaKeyApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MoaKeyApp.app Payload/
+          echo "=== Verifying Embedded Keyboard Extension ==="
+          ls -la Payload/MoaKeyApp.app/PlugIns/
+          test -d Payload/MoaKeyApp.app/PlugIns/MoaKeyKeyboard.appex
+          zip -r -y "$GITHUB_WORKSPACE/MoaKeyiOS.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/MoaKeyiOS.ipa"
+
+      - name: Upload MoaKeyiOS.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoaKeyiOS-ipa
+          path: MoaKeyiOS.ipa
+          retention-days: 30
