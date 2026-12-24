@@ -1,0 +1,63 @@
+name: MoaKey
+options:
+  bundleIdPrefix: com.moakey
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "1.0.3"
+    CURRENT_PROJECT_VERSION: "4"
+
+targets:
+  MoaKeyApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: MoaKeyApp
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        INFOPLIST_FILE: MoaKeyApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MoaKeyApp/MoaKeyApp.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: com.moakey.ios
+        PRODUCT_NAME: MoaKeyApp
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - target: MoaKeyKeyboard
+        embed: true
+        codeSign: false
+
+  MoaKeyKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MoaKeyKeyboard
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        INFOPLIST_FILE: MoaKeyKeyboard/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MoaKeyKeyboard/MoaKeyKeyboard.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: com.moakey.ios.keyboard
+        PRODUCT_NAME: MoaKeyKeyboard
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Automatic
+
+schemes:
+  MoaKeyApp:
+    build:
+      targets:
+        MoaKeyApp: all
+        MoaKeyKeyboard: all
