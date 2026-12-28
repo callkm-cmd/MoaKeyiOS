@@ -36,6 +36,8 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
     private let previewGlass = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
     private let previewLabel = UILabel()
     private var previewHideWorkItem: DispatchWorkItem?
+    private var previewWatchdogItem: DispatchWorkItem?
+    private var previewToken: Int = 0
     private weak var lastPreviewKeyView: KeyCapView?
     private var lastPreviewText: String = ""
 
@@ -87,6 +89,11 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
         updateOverlayControls()
         rebuildQuickBar()
         rebuildKeyboard()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        forceClearPreviewAndStrokes()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
@@ -782,6 +789,7 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
     }
 
     private func rebuildKeyboard() {
+        forceClearPreviewAndStrokes()
         applyThemeColors()
         updateHeightConstraint()
         keySurface.render(rows: buildLayoutRows(), isDark: isDarkMode(), settings: engine.settings)
@@ -929,9 +937,56 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
         bkspRepeatCount = 0
     }
 
+    private func hasActivePreviewStroke() -> Bool {
+        for s in activeStrokes.values where !s.committed {
+            switch s.spec.kind {
+            case .cons, .vowelDrag:
+                return true
+            default:
+                break
+            }
+        }
+        return false
+    }
+
+    private func forceClearPreviewAndStrokes() {
+        stopBkspRepeat()
+        for s in activeStrokes.values {
+            s.keyView.setPressed(false)
+        }
+        activeStrokes.removeAll()
+        previewHideWorkItem?.cancel()
+        previewHideWorkItem = nil
+        previewWatchdogItem?.cancel()
+        previewWatchdogItem = nil
+        previewToken &+= 1
+        previewBubble.layer.removeAllAnimations()
+        previewLabel.layer.removeAllAnimations()
+        previewBubble.alpha = 0
+        previewBubble.transform = .identity
+        previewLabel.transform = .identity
+        previewBubble.isHidden = true
+        lastPreviewKeyView = nil
+        lastPreviewText = ""
+    }
+
+    private func schedulePreviewWatchdog(token: Int) {
+        previewWatchdogItem?.cancel()
+        let wd = DispatchWorkItem { [weak self] in
+            guard let self = self, self.previewToken == token else { return }
+            // 2.2초 이상 터치 변화 없이 창이 떠 있으면 고착 방지로 자동 숨김
+            self.hidePreviewSmoothly(delay: 0.0)
+        }
+        previewWatchdogItem = wd
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: wd)
+    }
+
     private func showPreview(text: String, above keyView: KeyCapView, isComposed: Bool = false) {
         previewHideWorkItem?.cancel()
         previewHideWorkItem = nil
+        previewToken &+= 1
+        let token = previewToken
+        schedulePreviewWatchdog(token: token)
 
         let pal = currentPalette()
         let keyRect = keyView.convert(keyView.bounds, to: view)
@@ -952,6 +1007,7 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
         view.bringSubviewToFront(previewBubble)
 
         if wasHidden {
+            previewBubble.layer.removeAllAnimations()
             previewBubble.transform = .identity
             previewBubble.frame = targetFrame
             previewGlass.frame = previewBubble.bounds
@@ -982,7 +1038,6 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
                 self.previewLabel.frame = self.previewGlass.contentView.bounds
             }
         } else {
-            // 같은 자음 위에서 모음 스와이프 변화 시 위치 고정 + 부드러운 스케일 강조
             if previewBubble.alpha < 1 {
                 UIView.animate(withDuration: 0.08, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                     self.previewBubble.alpha = 1
@@ -998,10 +1053,13 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
         }
     }
 
-    private func hidePreviewSmoothly() {
+    private func hidePreviewSmoothly(delay: TimeInterval = 0.075) {
         previewHideWorkItem?.cancel()
+        previewWatchdogItem?.cancel()
+        previewWatchdogItem = nil
+        let token = previewToken
         let item = DispatchWorkItem { [weak self] in
-            guard let self = self, self.activeStrokes.isEmpty else { return }
+            guard let self = self, self.previewToken == token else { return }
             UIView.animate(
                 withDuration: 0.13,
                 delay: 0,
@@ -1011,7 +1069,7 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
                     self.previewBubble.transform = CGAffineTransform(translationX: 0, y: 4).scaledBy(x: 0.92, y: 0.92)
                 },
                 completion: { _ in
-                    if self.activeStrokes.isEmpty && self.previewBubble.alpha < 0.02 {
+                    if self.previewToken == token {
                         self.previewBubble.isHidden = true
                         self.previewBubble.transform = .identity
                     }
@@ -1019,7 +1077,11 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
             )
         }
         previewHideWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.075, execute: item)
+        if delay <= 0 {
+            DispatchQueue.main.async(execute: item)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        }
     }
 
     // MARK: - KeySurfaceDelegate (Multi-touch, Swipe, Trackpad, Word Delete)
@@ -1030,6 +1092,9 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
         if engine.settings.multitouchHandoff && !activeStrokes.isEmpty {
             for (oldId, oldStroke) in activeStrokes where oldId != tid && !oldStroke.committed {
                 commitStroke(oldStroke)
+            }
+            if !hasActivePreviewStroke() {
+                hidePreviewSmoothly()
             }
         }
 
@@ -1278,7 +1343,7 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
             commitStroke(stroke)
         }
 
-        if activeStrokes.isEmpty {
+        if !hasActivePreviewStroke() {
             hidePreviewSmoothly()
         }
     }
