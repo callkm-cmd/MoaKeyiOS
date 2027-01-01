@@ -5,6 +5,7 @@ enum KeyKind {
     case vowelTap(String)
     case vowelDrag
     case punct(String)
+    case enPunct
     case space
     case bksp
     case enter

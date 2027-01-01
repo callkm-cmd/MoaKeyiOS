@@ -8,6 +8,7 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
     private let engine = MoaGestureEngine()
 
     private var currentLayer: KeyboardLayer = .ko
+    private var prevLayerBeforeSym: KeyboardLayer = .ko
     private var enShift: Bool = false
     private var lastSpaceTapTime: TimeInterval = 0
 
@@ -58,6 +59,7 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
         var committed: Bool = false
         var trackpadActive: Bool = false
         var wordDeleted: Bool = false
+        var enPunctChar: String = "."
 
         init(keyView: KeyCapView, point: CGPoint) {
             self.keyView = keyView
@@ -337,7 +339,7 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
     }
 
     private func updateHeightConstraint() {
-        let extraNum: CGFloat = (engine.settings.showNumberRow && currentLayer != .sym) ? 32 : 0
+        let extraNum: CGFloat = engine.settings.showNumberRow ? 32 : 0
         heightConstraint?.constant = CGFloat(engine.settings.keyboardHeight) + extraNum
     }
 
@@ -748,14 +750,18 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
                 ])
             }
         case .sym:
+            let backLayer = prevLayerBeforeSym
+            let otherLayer: KeyboardLayer = (backLayer == .en) ? .ko : .en
+            let backLabel = (backLayer == .en) ? "ABC" : "한글"
+            let otherLabel = (otherLayer == .en) ? "ABC" : "한글"
             rows = [
                 ["1","2","3","4","5","6","7","8","9","0"].map { KeySpec(id: "s-\($0)", label: $0, kind: .punct($0)) },
                 ["!","?","~","@","#","$","%","&","(",")"].map { KeySpec(id: "s-\($0)", label: $0, kind: .punct($0)) },
                 ["-","_","+","=","/",":",";","\"","'"].map { KeySpec(id: "s-\($0)", label: $0, kind: .punct($0)) } + [KeySpec(id: "bksp", label: "⌫", kind: .bksp, flex: 1.35)],
                 ["^^","ㅠㅠ","ㅋㅋ","♡","★","…",",","."].map { KeySpec(id: "em-\($0)", label: $0, kind: .punct($0)) },
                 [
-                    KeySpec(id: "ko", label: "한글", kind: .layer(.ko), flex: 0.90),
-                    KeySpec(id: "en", label: "ABC", kind: .layer(.en), flex: 0.95),
+                    KeySpec(id: "sym-back", label: backLabel, kind: .layer(backLayer), flex: 0.90),
+                    KeySpec(id: "sym-other", label: otherLabel, kind: .layer(otherLayer), flex: 0.95),
                     KeySpec(id: "space", label: "스페이스", kind: .space, flex: 2.60),
                     KeySpec(id: "b-dot", label: "⚙", kind: .punct("__SETTINGS__"), flex: 0.72),
                     KeySpec(id: "enter", label: "↵", kind: .enter, flex: 1.07)
@@ -772,7 +778,8 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
                 [
                     KeySpec(id: "sym", label: "!#1", kind: .layer(.sym), flex: 0.90),
                     KeySpec(id: "ko", label: "한글", kind: .layer(.ko), flex: 0.95),
-                    KeySpec(id: "space", label: "Space", kind: .space, flex: 2.60),
+                    KeySpec(id: "space", label: "Space", kind: .space, flex: 1.92),
+                    KeySpec(id: "en-punct", label: ".", sub: "!,\"", kind: .enPunct, flex: 0.68),
                     KeySpec(id: "b-dot", label: "⚙", kind: .punct("__SETTINGS__"), flex: 0.72),
                     KeySpec(id: "enter", label: "↵", kind: .enter, flex: 1.07)
                 ]
@@ -940,7 +947,7 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
     private func hasActivePreviewStroke() -> Bool {
         for s in activeStrokes.values where !s.committed {
             switch s.spec.kind {
-            case .cons, .vowelDrag:
+            case .cons, .vowelDrag, .enPunct:
                 return true
             default:
                 break
@@ -1177,8 +1184,16 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
             engine.recordNonSwipeCommit(isConsTap: false)
             activeStrokes[tid] = stroke
 
+        case .enPunct:
+            stroke.enPunctChar = "."
+            activeStrokes[tid] = stroke
+            showPreview(text: ".", above: keyView)
+
         case .layer(let target):
             stroke.committed = true
+            if target == .sym && currentLayer != .sym {
+                prevLayerBeforeSym = currentLayer
+            }
             currentLayer = target
             rebuildKeyboard()
             activeStrokes[tid] = stroke
@@ -1231,6 +1246,28 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
         }
 
         guard !stroke.committed else { return }
+
+        // 영문 기호 플릭 키: 탭(.) / 위(!) / 왼(,) / 오른(") / 아래(?)
+        if case .enPunct = stroke.spec.kind {
+            let dx = Double(point.x - stroke.startPoint.x)
+            let dy = Double(point.y - stroke.startPoint.y)
+            let dist = hypot(dx, dy)
+            let ch: String
+            let flicked: Bool
+            if dist < 16.0 {
+                ch = "."
+                flicked = false
+            } else if abs(dx) >= abs(dy) {
+                ch = (dx < 0) ? "," : "\""
+                flicked = true
+            } else {
+                ch = (dy < 0) ? "!" : "?"
+                flicked = true
+            }
+            stroke.enPunctChar = ch
+            showPreview(text: ch, above: stroke.keyView, isComposed: flicked)
+            return
+        }
 
         let consKey: String
         switch stroke.spec.kind {
@@ -1368,6 +1405,9 @@ final class KeyboardViewController: UIInputViewController, KeySurfaceDelegate {
             if let firstDir = stroke.segments.first {
                 engine.recordCommittedSwipe(cons: "모음", dir: firstDir, deg: stroke.firstAngleDeg)
             }
+        case .enPunct:
+            applyEdit(automaton.inputLiteral(stroke.enPunctChar))
+            engine.recordNonSwipeCommit(isConsTap: false)
         default:
             break
         }
